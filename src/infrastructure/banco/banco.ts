@@ -57,15 +57,22 @@ function criarPostgres(url: string, opcoes: OpcoesBanco): Banco {
       return true
     },
     async comTrava(chave, fn) {
-      // A trava é da conexão: ela fica reservada até o fim, e o trabalho usa as outras.
+      // Trava de transação, não de sessão: com o pooler do Neon (PgBouncer em modo transação),
+      // cada comando fora de uma transação pode ir para outra conexão real, e uma trava de sessão
+      // ficaria presa para sempre. Dentro da transação, a conexão real é a mesma até o COMMIT,
+      // e se a instância morrer, a transação cai e a trava é solta. O trabalho usa as outras conexões.
       const cliente = await pool.connect()
       try {
-        await cliente.query('SELECT pg_advisory_lock($1)', [chave])
-        try {
-          return await fn()
-        } finally {
-          await cliente.query('SELECT pg_advisory_unlock($1)', [chave])
-        }
+        await cliente.query('BEGIN')
+        // Nunca espera mais que isso pela vez: melhor falhar (e tentar no próximo pedido) que travar.
+        await cliente.query(`SET LOCAL lock_timeout = '15s'`)
+        await cliente.query('SELECT pg_advisory_xact_lock($1)', [chave])
+        const resultado = await fn()
+        await cliente.query('COMMIT')
+        return resultado
+      } catch (erro) {
+        await cliente.query('ROLLBACK').catch(() => {})
+        throw erro
       } finally {
         cliente.release()
       }
