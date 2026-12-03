@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+*.log
+
+# Banco local embutido (PGlite) usado quando não há DATABASE_URL
+.dados
+
+# Variáveis de ambiente (nunca commitar chaves)
+.env
+.env.*
+!.env.example
+
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea

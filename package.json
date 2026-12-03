@@ -1,0 +1,53 @@
+{
+  "name": "recarga-mais-backend",
+  "version": "0.1.0",
+  "description": "API do Recarga+ (Node.js + TypeScript)",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "oxlint"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Squad11-BB/recarga-mais-backend.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/Squad11-BB/recarga-mais-backend/issues"
+  },
+  "homepage": "https://github.com/Squad11-BB/recarga-mais-backend#readme",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.7.0",
+    "@electric-sql/pglite": "^0.5.16",
+    "@node-rs/argon2": "^2.2.2",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.4",
+    "helmet": "^8.3.0",
+    "jose": "^6.2.17",
+    "openai": "^7.55.0",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
+    "@types/supertest": "^7.2.1",
+    "oxlint": "^1.93.0",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

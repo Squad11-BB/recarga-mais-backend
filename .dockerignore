@@ -1,0 +1,8 @@
+node_modules
+dist
+.dados
+.env
+.env.*
+tests
+coverage
+.git
