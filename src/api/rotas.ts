@@ -58,7 +58,8 @@ export function criarRotas(ctx: Contexto, opcoes: { limitar: boolean }): Router 
 
   r.get('/pontos', async (req, res) => {
     const { lat, lng, raioKm } = validar(esquemas.buscaPontos, req.query)
-    await ctx.simulacao.aoConsultar()
+    // Simulação de filas (Vercel): roda em segundo plano, sem atrasar a resposta.
+    emSegundoPlano(ctx.simulacao.aoConsultar())
     res.json(await ctx.pontos.buscarProximos({ lat, lng }, raioKm))
   })
 
@@ -72,7 +73,8 @@ export function criarRotas(ctx: Contexto, opcoes: { limitar: boolean }): Router 
   // Recomendação --------------------------------------------------------------
   r.post('/recomendacoes', lim(30), async (req, res) => {
     const pedido = validar(esquemas.solicitacaoRecomendacao, req.body)
-    await ctx.simulacao.aoConsultar()
+    // Simulação de filas (Vercel): roda em segundo plano, sem atrasar a resposta.
+    emSegundoPlano(ctx.simulacao.aoConsultar())
     res.json(await ctx.motor.recomendar(pedido, req.usuario?.id ?? null, sinalDoPedido(res)))
   })
 

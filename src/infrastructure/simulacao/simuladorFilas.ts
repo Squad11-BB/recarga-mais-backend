@@ -12,13 +12,16 @@ export const INTERVALO_SIMULACAO_MS = 120_000
 /** Chave da trava do PostgreSQL que impede dois passos de simulação ao mesmo tempo. */
 const TRAVA_SIMULACAO = 4_207_011
 
-/** Um passo: muda a fila de até 3 postos sorteados. */
+/** Um passo: muda a fila de alguns postos sorteados (um décimo da rede, no mínimo 3). */
 export async function simularPasso(executor: Executor): Promise<number> {
   const pontos = await executor.consultar<{ id: string; situacao: SituacaoPonto | null; fila: number | null }>(
     `SELECT p.id, s.situacao, s.veiculos_na_fila AS fila FROM ponto_recarga p
      LEFT JOIN LATERAL (SELECT situacao, veiculos_na_fila FROM status_ponto_recarga sp
                         WHERE sp.ponto_id = p.id ORDER BY atualizado_em DESC LIMIT 1) s ON true
-     WHERE p.ativo ORDER BY random() LIMIT 3`,
+     WHERE p.ativo ORDER BY random()
+     -- Um décimo da rede por passo (no mínimo 3): com centenas de postos, cada um ainda é
+     -- atualizado a cada ~20 min e a maior parte não fica com o selo "Desatualizado".
+     LIMIT (SELECT greatest(3, count(*) / 10) FROM ponto_recarga WHERE ativo)`,
   )
   for (const p of pontos) {
     if (p.situacao === 'MANUTENCAO') continue

@@ -1,12 +1,13 @@
 // Dados iniciais do banco.
 // - Catálogo de modelos de carro e lugares para a busca de destino: sempre.
 // - Contas, postos, filas e histórico de uso: só com SEMEAR_DEMO (dados simulados).
-// Os postos são fictícios, espalhados por Recife e região metropolitana.
+// Os postos são fictícios: Recife e região metropolitana (aqui) e o resto do Nordeste (nordeste.ts).
 // As especificações dos carros são aproximadas.
 
 import type { TipoConector } from '../../domain/contratos.js'
 import { gerarHashSenha } from '../seguranca/senhas.js'
 import type { Banco, Executor } from './banco.js'
+import { LUGARES_NORDESTE, POSTOS_NORDESTE } from './nordeste.js'
 
 const MODELOS = [
   ['byd-dolphin', 'BYD', 'Dolphin', 44.9, 0.146, 7, 60, ['CCS2', 'TIPO2']],
@@ -60,6 +61,8 @@ type PostoSemente = {
   doAdmin?: boolean
   /** Postos mais disputados ganham mais espera no histórico simulado. */
   movimentado?: boolean
+  /** Máximo de sessões de carga por dia no histórico simulado (padrão: 14). */
+  sessoesPorDia?: number
 }
 
 const POSTOS: PostoSemente[] = [
@@ -108,7 +111,7 @@ async function semearCatalogo(tx: Executor) {
     )
   }
   // Atualiza os lugares que já existem: bancos criados antes ganham os apelidos novos.
-  for (const [id, nome, endereco, lat, lng, apelidos = ''] of LUGARES) {
+  for (const [id, nome, endereco, lat, lng, apelidos = ''] of [...LUGARES, ...LUGARES_NORDESTE]) {
     await tx.consultar(
       `INSERT INTO lugar (id, nome, endereco, latitude, longitude, busca) VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (id) DO UPDATE SET nome = EXCLUDED.nome, endereco = EXCLUDED.endereco,
@@ -140,54 +143,75 @@ async function semearDemo(tx: Executor) {
   const adminId = await criarConta(CONTAS_DEMO.administrador, 'ADMINISTRADOR')
   await criarConta(CONTAS_DEMO.operador, 'OPERADOR')
 
-  for (const p of POSTOS) {
-    const [ponto] = await tx.consultar<{ id: string }>(
-      `INSERT INTO ponto_recarga (administrador_id, nome, endereco, latitude, longitude, horario_funcionamento, tempo_medio_recarga_min)
-       VALUES ($1, $2, $3, $4, $5, '24 horas', $6) RETURNING id`,
-      [p.doAdmin ? adminId : null, p.nome, p.endereco, p.lat, p.lng, p.tempoMedio],
-    )
-    for (const [tipo, potencia, dc] of p.conectores) {
-      await tx.consultar('INSERT INTO conector (ponto_id, tipo, potencia_kw, corrente_dc) VALUES ($1, $2, $3, $4)', [
-        ponto.id,
-        tipo,
-        potencia,
-        dc,
-      ])
-    }
-    if (p.status) {
-      const [situacao, fila, haMin] = p.status
-      await tx.consultar(
-        `INSERT INTO status_ponto_recarga (ponto_id, situacao, veiculos_na_fila, origem, atualizado_em)
-         VALUES ($1, $2, $3, 'SIMULACAO', now() - make_interval(mins => $4::int))`,
-        [ponto.id, situacao, fila, haMin],
-      )
-    }
-    // Histórico simulado de 30 dias: mais uso no fim da tarde e aos sábados.
+  for (const p of [...POSTOS, ...POSTOS_NORDESTE]) {
+    await inserirPosto(tx, p, 'doAdmin' in p && p.doAdmin ? adminId : null, motoristaId)
+  }
+}
+
+/**
+ * Bancos semeados antes da lista do Nordeste ganham os postos que faltam (pelo nome),
+ * sem mexer nos que já existem.
+ */
+async function garantirPostosNovos(tx: Executor) {
+  const existentes = new Set(
+    (await tx.consultar<{ nome: string }>('SELECT nome FROM ponto_recarga')).map((l) => l.nome),
+  )
+  const faltando = POSTOS_NORDESTE.filter((p) => !existentes.has(p.nome))
+  if (faltando.length === 0) return
+  const [motorista] = await tx.consultar<{ id: string }>('SELECT id FROM usuario WHERE email = $1', [
+    CONTAS_DEMO.motorista.email,
+  ])
+  for (const p of faltando) await inserirPosto(tx, p, null, motorista?.id ?? null)
+}
+
+async function inserirPosto(tx: Executor, p: PostoSemente, adminId: string | null, motoristaId: string | null) {
+  const [ponto] = await tx.consultar<{ id: string }>(
+    `INSERT INTO ponto_recarga (administrador_id, nome, endereco, latitude, longitude, horario_funcionamento, tempo_medio_recarga_min)
+     VALUES ($1, $2, $3, $4, $5, '24 horas', $6) RETURNING id`,
+    [adminId, p.nome, p.endereco, p.lat, p.lng, p.tempoMedio],
+  )
+  for (const [tipo, potencia, dc] of p.conectores) {
+    await tx.consultar('INSERT INTO conector (ponto_id, tipo, potencia_kw, corrente_dc) VALUES ($1, $2, $3, $4)', [
+      ponto.id,
+      tipo,
+      potencia,
+      dc,
+    ])
+  }
+  if (p.status) {
+    const [situacao, fila, haMin] = p.status
     await tx.consultar(
-      `INSERT INTO sessao_carga (ponto_id, inicio, duracao_min, espera_min)
-       SELECT ponto_id, inicio, duracao_min, espera_min FROM (
-         SELECT $1::uuid AS ponto_id,
-                -- Dia no horário de Recife, das 6h às 22h.
-                (dia + make_interval(hours => 6 + floor(random() * 16)::int, mins => floor(random() * 60)::int))
-                  AT TIME ZONE 'America/Recife' AS inicio,
-                20 + floor(random() * 30)::int AS duracao_min,
-                floor(random() * $2::int)::int AS espera_min
-         FROM generate_series(date_trunc('day', now() AT TIME ZONE 'America/Recife') - interval '29 days',
-                              date_trunc('day', now() AT TIME ZONE 'America/Recife'), interval '1 day') AS dia,
-              generate_series(1, 14) AS n
-         WHERE random() < CASE extract(dow FROM dia) WHEN 6 THEN 0.95 WHEN 0 THEN 0.35 ELSE 0.6 END
-       ) s
-       -- Nada no futuro: hoje só até agora.
-       WHERE inicio <= now()`,
-      [ponto.id, p.movimentado ? 45 : 20],
-    )
-    await tx.consultar(
-      `INSERT INTO relato_fila (ponto_id, usuario_id, veiculos_na_fila, criado_em)
-       SELECT $1, $2, floor(random() * 4)::int, now() - make_interval(hours => floor(random() * 720)::int)
-       FROM generate_series(1, $3::int)`,
-      [ponto.id, motoristaId, p.movimentado ? 12 : 3],
+      `INSERT INTO status_ponto_recarga (ponto_id, situacao, veiculos_na_fila, origem, atualizado_em)
+       VALUES ($1, $2, $3, 'SIMULACAO', now() - make_interval(mins => $4::int))`,
+      [ponto.id, situacao, fila, haMin],
     )
   }
+  // Histórico simulado de 30 dias: mais uso no fim da tarde e aos sábados.
+  await tx.consultar(
+    `INSERT INTO sessao_carga (ponto_id, inicio, duracao_min, espera_min)
+     SELECT ponto_id, inicio, duracao_min, espera_min FROM (
+       SELECT $1::uuid AS ponto_id,
+              -- Dia no horário de Recife, das 6h às 22h.
+              (dia + make_interval(hours => 6 + floor(random() * 16)::int, mins => floor(random() * 60)::int))
+                AT TIME ZONE 'America/Recife' AS inicio,
+              20 + floor(random() * 30)::int AS duracao_min,
+              floor(random() * $2::int)::int AS espera_min
+       FROM generate_series(date_trunc('day', now() AT TIME ZONE 'America/Recife') - interval '29 days',
+                            date_trunc('day', now() AT TIME ZONE 'America/Recife'), interval '1 day') AS dia,
+            generate_series(1, $3::int) AS n
+       WHERE random() < CASE extract(dow FROM dia) WHEN 6 THEN 0.95 WHEN 0 THEN 0.35 ELSE 0.6 END
+     ) s
+     -- Nada no futuro: hoje só até agora.
+     WHERE inicio <= now()`,
+    [ponto.id, p.movimentado ? 45 : 20, p.sessoesPorDia ?? 14],
+  )
+  if (!motoristaId) return
+  await tx.consultar(
+    `INSERT INTO relato_fila (ponto_id, usuario_id, veiculos_na_fila, criado_em)
+     SELECT $1, $2, floor(random() * 4)::int, now() - make_interval(hours => floor(random() * 720)::int)
+     FROM generate_series(1, $3::int)`,
+    [ponto.id, motoristaId, p.movimentado ? 12 : 3],
+  )
 }
 
 /** Semeia o catálogo e, se pedido e o banco estiver vazio, os dados de demonstração. */
@@ -198,7 +222,10 @@ export async function semear(banco: Banco, comDemo: boolean): Promise<{ demoCria
     const [{ total }] = await tx.consultar<{ total: number }>('SELECT count(*)::int AS total FROM usuario')
     // Contas que chegaram depois (bancos já semeados também ganham): só cria se não existir.
     await garantirContasNovas(tx)
-    if (total > 0) return { demoCriada: false }
+    if (total > 0) {
+      await garantirPostosNovos(tx)
+      return { demoCriada: false }
+    }
     await semearDemo(tx)
     return { demoCriada: true }
   })
