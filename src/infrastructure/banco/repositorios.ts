@@ -3,20 +3,27 @@
 import type {
   Conector,
   Coordenada,
+  DadosPonto,
   Destino,
   ItemRecomendacao,
   Metricas,
   ModeloVeiculo,
   Papel,
+  OrigemStatus,
   PeriodoMetricas,
   PontoRecarga,
+  PostoDaRede,
   Recomendacao,
+  RegistroStatus,
   SituacaoPonto,
+  SituacaoSolicitacao,
   SolicitacaoCadastroEstabelecimento,
+  SolicitacaoRecebida,
   SolicitacaoRecomendacao,
   Usuario,
 } from '../../domain/contratos.js'
 import { caixaEnvolvente, distanciaKm } from '../../domain/geo.js'
+import { LIMITE_DESATUALIZADO_MIN, minutosDesde } from '../../domain/regras.js'
 import type { Banco, Executor } from './banco.js'
 import { normalizarBusca } from './semente.js'
 
@@ -66,6 +73,17 @@ function paraPonto(l: LinhaPonto): PontoRecarga {
   }
 }
 
+async function gravarConectores(tx: Executor, pontoId: string, dados: DadosPonto): Promise<void> {
+  for (const c of dados.conectores) {
+    await tx.consultar('INSERT INTO conector (ponto_id, tipo, potencia_kw, corrente_dc) VALUES ($1, $2, $3, $4)', [
+      pontoId,
+      c.tipo,
+      c.potenciaKW,
+      c.correnteDC,
+    ])
+  }
+}
+
 export function repositorioPontos(banco: Banco) {
   return {
     /** Pontos ativos dentro do raio, do mais perto para o mais longe (em linha reta). */
@@ -84,7 +102,7 @@ export function repositorioPontos(banco: Banco) {
     },
 
     async listarDoAdministrador(administradorId: string): Promise<PontoRecarga[]> {
-      const linhas = await banco.consultar<LinhaPonto>(`${SELECT_PONTOS} WHERE p.administrador_id = $1 ORDER BY p.nome`, [
+      const linhas = await banco.consultar<LinhaPonto>(`${SELECT_PONTOS} WHERE p.administrador_id = $1 AND p.ativo ORDER BY p.nome`, [
         administradorId,
       ])
       return linhas.map(paraPonto)
@@ -96,7 +114,7 @@ export function repositorioPontos(banco: Banco) {
     },
 
     async idsDoAdministrador(tx: Executor, administradorId: string): Promise<Set<string>> {
-      const linhas = await tx.consultar<{ id: string }>('SELECT id FROM ponto_recarga WHERE administrador_id = $1', [
+      const linhas = await tx.consultar<{ id: string }>('SELECT id FROM ponto_recarga WHERE administrador_id = $1 AND ativo', [
         administradorId,
       ])
       return new Set(linhas.map((l) => l.id))
@@ -126,6 +144,82 @@ export function repositorioPontos(banco: Banco) {
          VALUES ($1, $2, $3, $4, $5)`,
         [dados.pontoId, dados.situacao, dados.veiculosNaFila, dados.usuarioId, dados.origem],
       )
+    },
+
+    /** US22: novo ponto do administrador, com os conectores. Devolve o id. */
+    async criar(tx: Executor, administradorId: string, dados: DadosPonto): Promise<string> {
+      const [{ id }] = await tx.consultar<{ id: string }>(
+        `INSERT INTO ponto_recarga (administrador_id, nome, endereco, latitude, longitude, tempo_medio_recarga_min)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [administradorId, dados.nome, dados.endereco, dados.localizacao.lat, dados.localizacao.lng, dados.tempoMedioRecargaMin],
+      )
+      await gravarConectores(tx, id, dados)
+      return id
+    },
+
+    /** US22: troca os dados e os conectores do ponto. O histórico de status continua. */
+    async atualizar(tx: Executor, pontoId: string, dados: DadosPonto): Promise<void> {
+      await tx.consultar(
+        `UPDATE ponto_recarga SET nome = $2, endereco = $3, latitude = $4, longitude = $5, tempo_medio_recarga_min = $6
+         WHERE id = $1`,
+        [pontoId, dados.nome, dados.endereco, dados.localizacao.lat, dados.localizacao.lng, dados.tempoMedioRecargaMin],
+      )
+      await tx.consultar('DELETE FROM conector WHERE ponto_id = $1', [pontoId])
+      await gravarConectores(tx, pontoId, dados)
+    },
+
+    /** Tira o ponto do app e do painel. Não apaga: o histórico e as métricas continuam valendo. */
+    async desativar(tx: Executor, pontoId: string): Promise<void> {
+      await tx.consultar('UPDATE ponto_recarga SET ativo = false WHERE id = $1', [pontoId])
+    },
+
+    /** RF21: histórico de status do ponto, do mais recente para o mais antigo. */
+    async historico(pontoId: string, limite = 30): Promise<RegistroStatus[]> {
+      const linhas = await banco.consultar<{
+        situacao: SituacaoPonto
+        veiculos_na_fila: number | null
+        origem: OrigemStatus
+        atualizado_em: Date
+        autor: string | null
+      }>(
+        `SELECT s.situacao, s.veiculos_na_fila, s.origem, s.atualizado_em, u.nome AS autor
+         FROM status_ponto_recarga s LEFT JOIN usuario u ON u.id = s.atualizado_por
+         WHERE s.ponto_id = $1 ORDER BY s.atualizado_em DESC LIMIT $2`,
+        [pontoId, limite],
+      )
+      return linhas.map((l) => ({
+        situacao: l.situacao,
+        veiculosNaFila: l.veiculos_na_fila,
+        origem: l.origem,
+        atualizadoEm: iso(l.atualizado_em)!,
+        autor: l.autor,
+      }))
+    },
+
+    /** US37: todos os postos ativos da rede, com os dados mais velhos primeiro. */
+    async listarRede(agora = new Date()): Promise<PostoDaRede[]> {
+      const linhas = await banco.consultar<LinhaPonto>(`${SELECT_PONTOS} WHERE p.ativo`)
+      return linhas
+        .map(paraPonto)
+        .map((p) => {
+          const haMin = minutosDesde(p.atualizadoEm, agora)
+          return {
+            id: p.id,
+            nome: p.nome,
+            endereco: p.endereco,
+            situacao: p.situacao,
+            veiculosNaFila: p.veiculosNaFila,
+            atualizadoEm: p.atualizadoEm,
+            atualizadoHaMin: haMin,
+            desatualizado: haMin === null || haMin > LIMITE_DESATUALIZADO_MIN,
+          }
+        })
+        .sort((a, b) => (b.atualizadoHaMin ?? Infinity) - (a.atualizadoHaMin ?? Infinity) || a.nome.localeCompare(b.nome))
+    },
+
+    async buscarPorId(pontoId: string): Promise<PontoRecarga | null> {
+      const [linha] = await banco.consultar<LinhaPonto>(`${SELECT_PONTOS} WHERE p.id = $1`, [pontoId])
+      return linha ? paraPonto(linha) : null
     },
 
     async registrarRelato(tx: Executor, pontoId: string, usuarioId: string, veiculosNaFila: number): Promise<void> {
@@ -166,6 +260,20 @@ export function repositorioUsuarios(banco: Banco) {
         [nome, email.trim().toLowerCase(), senhaHash],
       )
       return { id: l.id, nome: l.nome, email: l.email, papel: l.papel }
+    },
+
+    /** US36: login do Administrador criado na aprovação do pedido de cadastro. */
+    async criarAdministrador(tx: Executor, nome: string, email: string, senhaHash: string): Promise<string> {
+      const [l] = await tx.consultar<{ id: string }>(
+        `INSERT INTO usuario (nome, email, senha_hash, papel) VALUES ($1, $2, $3, 'ADMINISTRADOR') RETURNING id`,
+        [nome, email, senhaHash],
+      )
+      return l.id
+    },
+
+    async emailEmUso(tx: Executor, email: string): Promise<boolean> {
+      const linhas = await tx.consultar('SELECT 1 FROM usuario WHERE lower(email) = lower($1)', [email])
+      return linhas.length > 0
     },
 
     async registrarConsentimento(usuarioId: string, concedido: boolean): Promise<void> {
@@ -216,6 +324,15 @@ export function repositorioModelos(banco: Banco) {
 
 export function repositorioRecomendacoes(banco: Banco) {
   return {
+    /** US39: guarda (ou troca) a resposta a "A recomendação ajudou?". */
+    async avaliar(recomendacaoId: string, pontoId: string, ajudou: boolean): Promise<void> {
+      await banco.consultar(
+        `INSERT INTO avaliacao_recomendacao (recomendacao_id, ponto_id, ajudou) VALUES ($1, $2, $3)
+         ON CONFLICT (recomendacao_id) DO UPDATE SET ponto_id = $2, ajudou = $3, criada_em = now()`,
+        [recomendacaoId, pontoId, ajudou],
+      )
+    },
+
     async salvar(
       pedido: SolicitacaoRecomendacao,
       usuarioId: string | null,
@@ -353,8 +470,68 @@ export function repositorioDestinos(banco: Banco) {
 // ---------------------------------------------------------------------------
 // Pedidos de cadastro de estabelecimento
 
+interface LinhaSolicitacao {
+  id: string
+  nome_estabelecimento: string
+  cnpj: string
+  telefone: string
+  endereco: string
+  nome_responsavel: string
+  email_responsavel: string
+  quantidade_pontos: number
+  conectores: SolicitacaoRecebida['conectores']
+  situacao: SituacaoSolicitacao
+  criada_em: Date
+  analisada_em: Date | null
+  motivo_recusa: string | null
+}
+
+const paraSolicitacao = (l: LinhaSolicitacao): SolicitacaoRecebida => ({
+  id: l.id,
+  nomeEstabelecimento: l.nome_estabelecimento,
+  cnpj: l.cnpj,
+  telefone: l.telefone,
+  endereco: l.endereco,
+  nomeResponsavel: l.nome_responsavel,
+  emailResponsavel: l.email_responsavel,
+  quantidadePontos: l.quantidade_pontos,
+  conectores: l.conectores,
+  situacao: l.situacao,
+  criadaEm: iso(l.criada_em)!,
+  analisadaEm: iso(l.analisada_em),
+  motivoRecusa: l.motivo_recusa,
+})
+
 export function repositorioSolicitacoes(banco: Banco) {
   return {
+    /** US36: pedidos por situação. Pendentes: o mais antigo primeiro (fila de análise). */
+    async listar(situacao: SituacaoSolicitacao): Promise<SolicitacaoRecebida[]> {
+      const ordem = situacao === 'PENDENTE' ? 'criada_em ASC' : 'analisada_em DESC'
+      const linhas = await banco.consultar<LinhaSolicitacao>(
+        `SELECT * FROM solicitacao_cadastro WHERE situacao = $1 ORDER BY ${ordem} LIMIT 200`,
+        [situacao],
+      )
+      return linhas.map(paraSolicitacao)
+    },
+
+    /** Trava o pedido até o fim da transação: duas pessoas da equipe não analisam o mesmo ao mesmo tempo. */
+    async travar(tx: Executor, id: string): Promise<SolicitacaoRecebida | null> {
+      const [l] = await tx.consultar<LinhaSolicitacao>('SELECT * FROM solicitacao_cadastro WHERE id = $1 FOR UPDATE', [id])
+      return l ? paraSolicitacao(l) : null
+    },
+
+    async concluir(
+      tx: Executor,
+      id: string,
+      dados: { situacao: 'APROVADA' | 'RECUSADA'; analisadaPor: string; motivo?: string; administradorId?: string },
+    ): Promise<void> {
+      await tx.consultar(
+        `UPDATE solicitacao_cadastro SET situacao = $2, analisada_em = now(), analisada_por = $3,
+           motivo_recusa = $4, administrador_id = $5 WHERE id = $1`,
+        [id, dados.situacao, dados.analisadaPor, dados.motivo ?? null, dados.administradorId ?? null],
+      )
+    },
+
     async criar(d: SolicitacaoCadastroEstabelecimento): Promise<string> {
       const [l] = await banco.consultar<{ id: string }>(
         `INSERT INTO solicitacao_cadastro (nome_estabelecimento, cnpj, telefone, endereco, nome_responsavel,
@@ -400,6 +577,10 @@ export function repositorioMetricas(banco: Banco) {
       const [relatos] = await banco.consultar<{ n: number }>(
         `SELECT count(*)::int AS n FROM relato_fila WHERE criado_em >= ${desde}`,
       )
+      const [avaliacoes] = await banco.consultar<{ ajudou: number; nao_ajudou: number }>(
+        `SELECT count(*) FILTER (WHERE ajudou)::int AS ajudou, count(*) FILTER (WHERE NOT ajudou)::int AS nao_ajudou
+         FROM avaliacao_recomendacao WHERE criada_em >= ${desde}`,
+      )
 
       let usoPorDia: Metricas['usoPorDia']
       if (periodo === 'HOJE') {
@@ -433,6 +614,7 @@ export function repositorioMetricas(banco: Banco) {
         relatosDeFila: relatos.n,
         usoPorDia,
         postosComMaiorFila: maiorFila.map((l) => ({ nome: l.nome, esperaMin: l.espera })),
+        avaliacoes: { ajudou: avaliacoes.ajudou, naoAjudou: avaliacoes.nao_ajudou },
       }
     },
   }

@@ -157,6 +157,38 @@ CREATE TABLE sessao_carga (
 CREATE INDEX sessao_carga_inicio ON sessao_carga (inicio)
 `,
   },
+  {
+    // US39: "A recomendação ajudou?". Uma resposta por recomendação (a última vale).
+    nome: '002_avaliacao_recomendacao',
+    sql: `
+CREATE TABLE avaliacao_recomendacao (
+  recomendacao_id uuid PRIMARY KEY REFERENCES recomendacao (id) ON DELETE CASCADE,
+  ponto_id uuid NOT NULL REFERENCES ponto_recarga (id),
+  ajudou boolean NOT NULL,
+  criada_em timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX avaliacao_recomendacao_criada ON avaliacao_recomendacao (criada_em)
+`,
+  },
+  {
+    // US36: papel da equipe do Recarga+ e a análise dos pedidos de cadastro.
+    nome: '003_equipe_aprova_cadastro',
+    sql: `
+ALTER TABLE usuario DROP CONSTRAINT usuario_papel_check;
+
+ALTER TABLE usuario ADD CONSTRAINT usuario_papel_check
+  CHECK (papel IN ('MOTORISTA', 'ADMINISTRADOR', 'OPERADOR', 'EQUIPE'));
+
+ALTER TABLE solicitacao_cadastro
+  ADD COLUMN analisada_em timestamptz,
+  ADD COLUMN analisada_por uuid REFERENCES usuario (id),
+  ADD COLUMN motivo_recusa text,
+  ADD COLUMN administrador_id uuid REFERENCES usuario (id);
+
+CREATE INDEX solicitacao_cadastro_situacao ON solicitacao_cadastro (situacao, criada_em)
+`,
+  },
 ]
 
 export async function migrar(banco: Banco): Promise<string[]> {

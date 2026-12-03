@@ -31,6 +31,7 @@ export async function criarApiDeTeste(subs: Substituicoes = {}) {
       motorista: () => entrar(CONTAS_DEMO.motorista.email),
       administrador: () => entrar(CONTAS_DEMO.administrador.email),
       operador: () => entrar(CONTAS_DEMO.operador.email),
+      equipe: () => entrar(CONTAS_DEMO.equipe.email),
     },
     fechar: () => banco.fechar(),
   }

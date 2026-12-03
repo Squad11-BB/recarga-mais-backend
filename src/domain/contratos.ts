@@ -4,7 +4,8 @@
 
 export type TipoConector = 'CCS2' | 'TIPO2' | 'CHADEMO' | 'GBT'
 export type SituacaoPonto = 'LIVRE' | 'OCUPADO' | 'EM_FILA' | 'MANUTENCAO'
-export type Papel = 'MOTORISTA' | 'ADMINISTRADOR' | 'OPERADOR'
+/** EQUIPE: equipe do Recarga+, que aprova os pedidos de cadastro dos estabelecimentos (US36). */
+export type Papel = 'MOTORISTA' | 'ADMINISTRADOR' | 'OPERADOR' | 'EQUIPE'
 
 export interface Coordenada {
   lat: number
@@ -144,6 +145,12 @@ export interface Recomendacao {
   motivoSemPontos: 'NENHUM_ALCANCAVEL' | 'NENHUM_COMPATIVEL' | 'NENHUM_PROXIMO' | null
 }
 
+/** US39: resposta do motorista a "A recomendação ajudou?". */
+export interface AvaliacaoRecomendacao {
+  pontoId: string
+  ajudou: boolean
+}
+
 export interface Explicacao {
   texto: string
   geradoPorIA: boolean
@@ -180,10 +187,70 @@ export interface SolicitacaoCadastroEstabelecimento {
   conectores: TipoConector[]
 }
 
+/** Conector informado pelo administrador ao cadastrar ou editar um ponto. */
+export interface ConectorInformado {
+  tipo: TipoConector
+  potenciaKW: number
+  /** Tipo 2 é sempre AC; CCS2 e CHAdeMO são sempre DC; GB/T pode ser um ou outro. */
+  correnteDC: boolean
+}
+
+/** Dados de um ponto de recarga no painel do administrador (US22). */
+export interface DadosPonto {
+  nome: string
+  endereco: string
+  localizacao: Coordenada
+  tempoMedioRecargaMin: number
+  conectores: ConectorInformado[]
+}
+
+export type SituacaoSolicitacao = 'PENDENTE' | 'APROVADA' | 'RECUSADA'
+
+/** US36: pedido de cadastro como a equipe do Recarga+ vê. */
+export interface SolicitacaoRecebida extends SolicitacaoCadastroEstabelecimento {
+  id: string
+  situacao: SituacaoSolicitacao
+  criadaEm: string
+  analisadaEm: string | null
+  motivoRecusa: string | null
+}
+
+/** US36: login criado na aprovação. A senha temporária aparece só nesta resposta. */
+export interface ResultadoAprovacao {
+  email: string
+  senhaTemporaria: string
+}
+
 export interface AtualizacaoStatus {
   pontoId: string
   situacao: SituacaoPonto
   veiculosNaFila: number
+}
+
+/** Quem registrou o status: a estação (painel), um motorista (relato) ou a simulação. */
+export type OrigemStatus = 'ESTACAO' | 'MOTORISTA' | 'SIMULACAO'
+
+/** Um registro do histórico de status de um ponto (RF21), do mais recente para o mais antigo. */
+export interface RegistroStatus {
+  situacao: SituacaoPonto
+  veiculosNaFila: number | null
+  origem: OrigemStatus
+  atualizadoEm: string
+  /** Nome de quem atualizou. Nulo na simulação. */
+  autor: string | null
+}
+
+/** US37: posto da rede visto pelo Operador, com a idade do dado. */
+export interface PostoDaRede {
+  id: string
+  nome: string
+  endereco: string
+  situacao: SituacaoPonto
+  veiculosNaFila: number | null
+  atualizadoEm: string | null
+  atualizadoHaMin: number | null
+  /** Mais de 30 min sem atualização (RN06), ou nunca atualizado. */
+  desatualizado: boolean
 }
 
 export type PeriodoMetricas = 'HOJE' | '7_DIAS' | '30_DIAS'
@@ -195,6 +262,8 @@ export interface Metricas {
   relatosDeFila: number
   usoPorDia: { rotulo: string; sessoes: number }[]
   postosComMaiorFila: { nome: string; esperaMin: number }[]
+  /** US39: respostas a "A recomendação ajudou?" no período. */
+  avaliacoes: { ajudou: number; naoAjudou: number }
 }
 
 /** Erro padronizado da API. `codigo` permite rastrear o problema nos registros. */

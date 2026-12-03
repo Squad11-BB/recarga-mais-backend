@@ -84,6 +84,7 @@ Criadas com `SEMEAR_DEMO=true`. Senha de todas: `recarga123`.
 | Motorista     | `motorista@recarga.app`     | App          |
 | Administrador | `admin@estabelecimento.com` | Painel web   |
 | Operador      | `operador@rede.com`         | Painel web   |
+| Equipe Recarga+ | `equipe@recarga.app`      | Painel web (aprova os pedidos de cadastro) |
 
 O administrador de exemplo cuida de 3 postos: Eletroposto Beira-Mar, Garagem Pina Energia e Hub Imbiribeira.
 
@@ -113,6 +114,7 @@ O administrador de exemplo cuida de 3 postos: Eletroposto Beira-Mar, Garagem Pin
 | `GET /pontos?lat&lng&raioKm`           | Público            | Postos próximos com status e fila                      |
 | `POST /recomendacoes`                  | Público            | Recomendação (regras + IA)                             |
 | `POST /recomendacoes/:id/explicacao`   | Público            | "Por que este posto?"                                  |
+| `POST /recomendacoes/:id/avaliacao`    | Público            | "A recomendação ajudou?" (US39), uma por recomendação  |
 | `GET /rotas?origemLat&origemLng&destinoLat&destinoLng` | Público | Rota pelas ruas, com linha e instruções (curvas) |
 | `POST /rotas/preparar`                 | Público            | Adianta os tempos até os postos próximos (responde 202) |
 | `POST /assistente/interpretar`         | Público            | Entende o texto falado: destino ou pedido de posto     |
@@ -122,7 +124,13 @@ O administrador de exemplo cuida de 3 postos: Eletroposto Beira-Mar, Garagem Pin
 | `POST /solicitacoes-cadastro`          | Público            | Pedido de cadastro do estabelecimento                  |
 | `GET /painel/pontos`                   | Administrador      | Os próprios pontos                                     |
 | `PATCH /painel/pontos/status`          | Administrador      | Atualiza status e fila (data e hora registradas)       |
-| `GET /painel/metricas?periodo`         | Operador           | Sessões, espera, uso e relatos                         |
+| `POST /painel/pontos`, `PUT/DELETE /painel/pontos/:id` | Administrador | Cadastra, edita e desativa pontos e conectores (US22) |
+| `GET /painel/pontos/:id/historico`     | Administrador      | Histórico de status do ponto (RF21)                    |
+| `GET /painel/metricas?periodo`         | Operador           | Sessões, espera, uso, relatos e "ajudou?"              |
+| `GET /painel/rede/postos`              | Operador           | Postos da rede, com os dados velhos primeiro (US37)    |
+| `GET /painel/solicitacoes?situacao`    | Equipe Recarga+    | Pedidos de cadastro (pendentes, aprovados, recusados)  |
+| `POST /painel/solicitacoes/:id/aprovar` | Equipe Recarga+   | Cria o login do Administrador; devolve a senha temporária uma vez (US36) |
+| `POST /painel/solicitacoes/:id/recusar` | Equipe Recarga+   | Recusa com motivo                                      |
 
 Os formatos estão em `src/domain/contratos.ts`, que é uma cópia de
 `recarga-mais-frontend/src/services/contratos.ts`: os dois arquivos precisam ficar iguais.

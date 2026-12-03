@@ -2,9 +2,11 @@ import type { Logger } from 'pino'
 import { criarMotorRecomendacao } from './application/MotorRecomendacao.js'
 import type { AvaliadorAdequacao, Explicador, InterpretadorVoz, ServicoRotas } from './application/portas.js'
 import { LIMITE_ASSISTENTE_MS, criarServicoAssistente } from './application/ServicoAssistente.js'
+import { criarServicoAvaliacao } from './application/ServicoAvaliacao.js'
 import { criarServicoContas } from './application/ServicoContas.js'
 import { criarServicoExplicacao } from './application/ServicoExplicacao.js'
 import { criarServicoPontos } from './application/ServicoPontos.js'
+import { criarServicoSolicitacoes } from './application/ServicoSolicitacoes.js'
 import type { Config } from './config.js'
 import type { Banco } from './infrastructure/banco/banco.js'
 import {
@@ -71,6 +73,7 @@ export function criarContexto(config: Config, banco: Banco, log: Logger, subs: S
     destinos,
     assistente: criarServicoAssistente({ interpretador, destinos, log }),
     solicitacoes: repositorioSolicitacoes(banco),
+    servicoSolicitacoes: criarServicoSolicitacoes({ banco, solicitacoes: repositorioSolicitacoes(banco), usuarios }),
     metricas: repositorioMetricas(banco),
     contas: criarServicoContas({ usuarios, tokens }),
     servicoPontos: criarServicoPontos({ banco, pontos }),
@@ -84,6 +87,7 @@ export function criarContexto(config: Config, banco: Banco, log: Logger, subs: S
       log,
     }),
     explicacao: criarServicoExplicacao({ recomendacoes, explicador, log }),
+    avaliacao: criarServicoAvaliacao({ recomendacoes }),
   }
 }
 

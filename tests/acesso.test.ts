@@ -127,7 +127,8 @@ describe('relato de fila, métricas e cadastro', () => {
       expect(r.status).toBe(200)
       expect(r.body.sessoesDeCarga).toBeGreaterThanOrEqual(0)
       expect(r.body.usoPorDia.length).toBe(periodo === 'HOJE' ? 6 : 7)
-      expect(r.body.postosComMaiorFila.length).toBeGreaterThan(0)
+      // "Hoje" começa à meia-noite de Recife: de madrugada ainda não há recargas, e a lista vazia é o certo.
+      if (periodo !== 'HOJE') expect(r.body.postosComMaiorFila.length).toBeGreaterThan(0)
     }
   })
 

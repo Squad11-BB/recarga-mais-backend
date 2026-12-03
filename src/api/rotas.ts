@@ -82,6 +82,14 @@ export function criarRotas(ctx: Contexto, opcoes: { limitar: boolean }): Router 
     res.json(await ctx.explicacao.explicar(id, pontoId, sinalDoPedido(res)))
   })
 
+  // US39: "A recomendação ajudou?" (vale também para convidado).
+  r.post('/recomendacoes/:id/avaliacao', lim(10), async (req, res) => {
+    const { pontoId, ajudou } = validar(esquemas.avaliacao, req.body)
+    const id = validar(esquemas.idPonto, req.params.id)
+    await ctx.avaliacao.avaliar(id, pontoId, ajudou)
+    res.status(204).end()
+  })
+
   r.get('/rotas', lim(30), async (req, res) => {
     const q = validar(esquemas.buscaRota, req.query)
     res.json(
@@ -141,6 +149,55 @@ export function criarRotas(ctx: Contexto, opcoes: { limitar: boolean }): Router 
   r.patch('/painel/pontos/status', exigir('ADMINISTRADOR'), async (req, res) => {
     const { atualizacoes } = validar(esquemas.atualizacaoStatus, req.body)
     res.json(await ctx.servicoPontos.atualizarStatus(req.usuario!.id, atualizacoes))
+  })
+
+  // US22: cadastro e edição dos pontos e conectores pelo administrador.
+  r.post('/painel/pontos', exigir('ADMINISTRADOR'), lim(20), async (req, res) => {
+    const dados = validar(esquemas.dadosPonto, req.body)
+    res.status(201).json(await ctx.servicoPontos.criar(req.usuario!.id, dados))
+  })
+
+  r.put('/painel/pontos/:id', exigir('ADMINISTRADOR'), lim(30), async (req, res) => {
+    const id = validar(esquemas.idPonto, req.params.id)
+    const dados = validar(esquemas.dadosPonto, req.body)
+    res.json(await ctx.servicoPontos.atualizar(req.usuario!.id, id, dados))
+  })
+
+  r.delete('/painel/pontos/:id', exigir('ADMINISTRADOR'), lim(20), async (req, res) => {
+    const id = validar(esquemas.idPonto, req.params.id)
+    await ctx.servicoPontos.desativar(req.usuario!.id, id)
+    res.status(204).end()
+  })
+
+  r.get('/painel/pontos/:id/historico', exigir('ADMINISTRADOR'), async (req, res) => {
+    const id = validar(esquemas.idPonto, req.params.id)
+    res.json(await ctx.servicoPontos.historico(req.usuario!.id, id))
+  })
+
+  // US37: o Operador vê todos os postos da rede, com os dados velhos primeiro.
+  r.get('/painel/rede/postos', exigir('OPERADOR'), async (_req, res) => {
+    res.json(await ctx.servicoPontos.listarRede())
+  })
+
+  // US36: equipe do Recarga+ analisa os pedidos de cadastro.
+  r.get('/painel/solicitacoes', exigir('EQUIPE'), async (req, res) => {
+    const { situacao } = validar(esquemas.situacaoSolicitacao, req.query)
+    res.json(await ctx.servicoSolicitacoes.listar(situacao))
+  })
+
+  r.post('/painel/solicitacoes/:id/aprovar', exigir('EQUIPE'), lim(20), async (req, res) => {
+    const id = validar(esquemas.idPonto, req.params.id)
+    const resultado = await ctx.servicoSolicitacoes.aprovar(req.usuario!.id, id)
+    ctx.log.info({ solicitacao: id }, 'Pedido de cadastro aprovado: login do Administrador criado')
+    // A senha temporária vai só nesta resposta: nada de cache.
+    res.status(201).set('Cache-Control', 'no-store').json(resultado)
+  })
+
+  r.post('/painel/solicitacoes/:id/recusar', exigir('EQUIPE'), lim(20), async (req, res) => {
+    const id = validar(esquemas.idPonto, req.params.id)
+    const { motivo } = validar(esquemas.recusa, req.body)
+    await ctx.servicoSolicitacoes.recusar(req.usuario!.id, id, motivo)
+    res.status(204).end()
   })
 
   r.get('/painel/metricas', exigir('OPERADOR'), async (req, res) => {

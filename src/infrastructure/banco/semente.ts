@@ -87,6 +87,7 @@ export const CONTAS_DEMO = {
   motorista: { nome: 'Carla Souza', email: 'motorista@recarga.app' },
   administrador: { nome: 'Helena Lima', email: 'admin@estabelecimento.com' },
   operador: { nome: 'Paulo Rocha', email: 'operador@rede.com' },
+  equipe: { nome: 'Equipe Recarga+', email: 'equipe@recarga.app' },
   senha: 'recarga123',
 }
 
@@ -115,6 +116,15 @@ async function semearCatalogo(tx: Executor) {
       [id, nome, endereco, lat, lng, normalizarBusca(`${nome} ${endereco} ${apelidos}`)],
     )
   }
+}
+
+async function garantirContasNovas(tx: Executor) {
+  const [existe] = await tx.consultar('SELECT 1 FROM usuario WHERE email = $1', [CONTAS_DEMO.equipe.email])
+  if (existe) return
+  await tx.consultar(
+    `INSERT INTO usuario (nome, email, senha_hash, papel) VALUES ($1, $2, $3, 'EQUIPE') ON CONFLICT (email) DO NOTHING`,
+    [CONTAS_DEMO.equipe.nome, CONTAS_DEMO.equipe.email, await gerarHashSenha(CONTAS_DEMO.senha)],
+  )
 }
 
 async function semearDemo(tx: Executor) {
@@ -186,6 +196,8 @@ export async function semear(banco: Banco, comDemo: boolean): Promise<{ demoCria
     await semearCatalogo(tx)
     if (!comDemo) return { demoCriada: false }
     const [{ total }] = await tx.consultar<{ total: number }>('SELECT count(*)::int AS total FROM usuario')
+    // Contas que chegaram depois (bancos já semeados também ganham): só cria se não existir.
+    await garantirContasNovas(tx)
     if (total > 0) return { demoCriada: false }
     await semearDemo(tx)
     return { demoCriada: true }

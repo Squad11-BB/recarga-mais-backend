@@ -47,6 +47,8 @@ export const prepararRotas = z.object({ origem: coordenada })
 
 export const explicacao = z.object({ pontoId: z.string().uuid() })
 
+export const avaliacao = z.object({ pontoId: z.string().uuid(), ajudou: z.boolean() })
+
 /** Texto transcrito pelo navegador. Só o texto vai para a IA. */
 export const assistente = z.object({ texto: z.string().trim().min(1, 'Fale alguma coisa.').max(300) })
 
@@ -91,7 +93,48 @@ export const atualizacaoStatus = z.object({
     .max(100),
 })
 
-export const periodoMetricas = z.object({ periodo: z.enum(['HOJE', '7_DIAS', '30_DIAS']).default('7_DIAS') })
+/** Corrente que cada tipo admite: Tipo 2 é AC, CCS2 e CHAdeMO são DC, GB/T tem as duas versões. */
+export const CORRENTE_DO_TIPO: Record<z.infer<typeof tipoConector>, 'AC' | 'DC' | 'AMBAS'> = {
+  TIPO2: 'AC',
+  CCS2: 'DC',
+  CHADEMO: 'DC',
+  GBT: 'AMBAS',
+}
+
+const conectorInformado = z
+  .object({
+    tipo: tipoConector,
+    potenciaKW: z.number().min(2, 'A potência mínima é 2 kW.').max(400, 'A potência máxima é 400 kW.'),
+    correnteDC: z.boolean(),
+  })
+  .refine(
+    (c) => CORRENTE_DO_TIPO[c.tipo] === 'AMBAS' || (CORRENTE_DO_TIPO[c.tipo] === 'DC') === c.correnteDC,
+    'A corrente não combina com o tipo do conector.',
+  )
+  // Carregadores AC vão até 43 kW.
+  .refine((c) => c.correnteDC || c.potenciaKW <= 43, 'Conector AC vai até 43 kW.')
+
+/** US22: cadastro e edição de um ponto pelo administrador. */
+export const dadosPonto = z.object({
+  nome: z.string().trim().min(2, 'Informe o nome do ponto.').max(120),
+  endereco: z.string().trim().min(5, 'Informe o endereço.').max(300),
+  localizacao: coordenada,
+  tempoMedioRecargaMin: z.number().int().min(5, 'O tempo médio mínimo é 5 min.').max(240, 'O tempo médio máximo é 240 min.'),
+  conectores: z.array(conectorInformado).min(1, 'Informe pelo menos um conector.').max(20),
+})
+
+export const idPonto = z.string().uuid()
+
+/** US36: análise dos pedidos de cadastro pela equipe. */
+export const situacaoSolicitacao = z.object({
+  situacao: z.enum(['PENDENTE', 'APROVADA', 'RECUSADA']).default('PENDENTE'),
+})
+
+export const recusa = z.object({
+  motivo: z.string().trim().min(5, 'Explique o motivo da recusa (pelo menos 5 letras).').max(300),
+})
+
+export const periodoMetricas =z.object({ periodo: z.enum(['HOJE', '7_DIAS', '30_DIAS']).default('7_DIAS') })
 
 const somenteDigitos = (v: string) => v.replace(/\D/g, '')
 
