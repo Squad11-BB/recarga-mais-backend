@@ -3,11 +3,23 @@ import type {
   AvisoRecomendacao,
   Coordenada,
   ItemRecomendacao,
+  PlanoViagem,
   Recomendacao,
   RotaDetalhada,
   SolicitacaoRecomendacao,
 } from '../domain/contratos.js'
 import { type Rota, avaliarPonto, esperaInformada, numerar, ranquearPorTempo } from '../domain/regras.js'
+import {
+  RESERVA_DESTINO_PCT,
+  areaDaViagem,
+  avaliarParada,
+  estimarTrecho,
+  montarRede,
+  nivelAoChegar,
+  paradasEstimadas,
+  postosNoCaminho,
+  ranquearParadas,
+} from '../domain/viagem.js'
 import type { RepositorioPontos, RepositorioRecomendacoes } from '../infrastructure/banco/repositorios.js'
 import type { AvaliadorAdequacao, ServicoRotas } from './portas.js'
 import { comTempoLimite } from './tempoLimite.js'
@@ -44,6 +56,9 @@ interface Dependencias {
  * 2. Pede as rotas de uma vez (até 1,2 s; se passar, usa a distância aproximada e avisa).
  * 3. Calcula deslocamento + espera + recarga e tira incompatíveis, em manutenção e fora de alcance.
  * 4. A IA escolhe, entre os que sobraram, o mais adequado ao veículo. Se falhar, vale o menor tempo total.
+ *
+ * Com destino (modo viagem): se a bateria chega ao destino com reserva, o motorista segue direto.
+ * Se não chega, as opções são as paradas no caminho, pelo menor tempo da viagem inteira.
  */
 export function criarMotorRecomendacao(dep: Dependencias) {
   async function obterRotas(origem: Coordenada, destinos: Coordenada[], sinal?: AbortSignal) {
@@ -60,8 +75,92 @@ export function criarMotorRecomendacao(dep: Dependencias) {
     }
   }
 
+  /**
+   * Distâncias numa viagem longa. Sem o serviço de rotas, a estimativa é a de estrada
+   * (a reserva de rotas usa velocidade de cidade, que daria horas a mais).
+   */
+  async function obterTrechos(origem: Coordenada, destinos: Coordenada[], sinal?: AbortSignal) {
+    if (destinos.length === 0) return { rotas: [] as Rota[], falhou: false, fonte: dep.rotasReserva.fonte }
+    const estimadas = () => destinos.map((d) => estimarTrecho(origem, d))
+    if (dep.rotas === dep.rotasReserva) return { rotas: estimadas(), falhou: false, fonte: dep.rotasReserva.fonte }
+    try {
+      const rotas = await comTempoLimite((s) => dep.rotas.calcularMatriz(origem, destinos, s), LIMITES.ROTAS_MS, sinal)
+      return { rotas, falhou: false, fonte: dep.rotas.fonte }
+    } catch (erro) {
+      dep.log.warn({ err: erro }, 'Serviço de rotas falhou ou demorou na viagem; usando distância aproximada')
+      return { rotas: estimadas(), falhou: true, fonte: dep.rotasReserva.fonte }
+    }
+  }
+
+  /** Modo viagem: segue direto se a bateria chega; se não, indica a melhor parada no caminho. */
+  async function planejarViagem(
+    pedido: SolicitacaoRecomendacao,
+    destino: NonNullable<SolicitacaoRecomendacao['destino']>,
+    sinal?: AbortSignal,
+  ) {
+    const agora = new Date()
+    const { veiculo, origem } = pedido
+    const fim = destino.localizacao
+
+    // Postos entre a origem e o destino: a rede estima o resto da viagem a partir de cada parada
+    // (linha reta, sem serviço de rotas) e evita parar onde não dá para seguir.
+    const area = areaDaViagem(origem, fim)
+    const pontos = await dep.pontos.buscarProximos(area.centro, area.raioKm)
+    const rede = montarRede(pontos, fim, veiculo)
+    const caminho = postosNoCaminho(pontos, origem, fim, veiculo, rede, agora)
+
+    // Se pela estimativa a bateria claramente chega, não vale pedir as rotas de volta dos postos.
+    const estimativa = estimarTrecho(origem, fim)
+    const talvezPare = nivelAoChegar(veiculo.nivelBateriaPct, estimativa.distanciaKm, veiculo) < RESERVA_DESTINO_PCT + 15
+
+    // Duas consultas em paralelo: da origem até o destino e os postos; do destino até os postos
+    // (a volta serve como distância do posto ao destino).
+    const [ida, volta] = await Promise.all([
+      obterTrechos(origem, [fim, ...caminho.map((p) => p.localizacao)], sinal),
+      talvezPare ? obterTrechos(fim, caminho.map((p) => p.localizacao), sinal) : Promise.resolve(null),
+    ])
+    const [rotaViagem, ...atePostos] = ida.rotas as [Rota, ...Rota[]]
+    const chegada = nivelAoChegar(veiculo.nivelBateriaPct, rotaViagem.distanciaKm, veiculo)
+    const plano: PlanoViagem = {
+      destino: destino.nome,
+      distanciaKm: Math.round(rotaViagem.distanciaKm * 10) / 10,
+      duracaoMin: Math.round(rotaViagem.duracaoMin),
+      nivelChegadaPct: Math.max(0, Math.round(chegada)),
+      chegaSemParar: chegada >= RESERVA_DESTINO_PCT,
+      paradasEstimadas: paradasEstimadas(rotaViagem.distanciaKm, veiculo),
+    }
+    const falhou = ida.falhou || Boolean(volta?.falhou)
+    const fonte = falhou ? dep.rotasReserva.fonte : ida.fonte
+    if (plano.chegaSemParar) {
+      return { plano, itens: [], fonte, falhou, motivoSemPontos: null }
+    }
+
+    const avaliacoes = caminho.map((ponto, i) =>
+      avaliarParada(ponto, veiculo, atePostos[i], volta?.rotas[i] ?? estimarTrecho(ponto.localizacao, fim), rede, agora),
+    )
+    const itens = ranquearParadas(avaliacoes.filter((a) => a.motivo === null).map((a) => a.item))
+    // Com a melhor parada em mãos, a conta das paradas vem da rede (a de cima ignora onde há postos).
+    if (itens[0]?.viagem) plano.paradasEstimadas = 1 + itens[0].viagem.paradasExtras
+    return { plano, itens, fonte, falhou, motivoSemPontos: itens.length === 0 ? ('NENHUM_NO_CAMINHO' as const) : null }
+  }
+
   return {
     async recomendar(pedido: SolicitacaoRecomendacao, usuarioId: string | null, sinal?: AbortSignal): Promise<Recomendacao> {
+      if (pedido.destino) {
+        const r = await planejarViagem(pedido, pedido.destino, sinal)
+        const dados = {
+          fonteDeslocamento: r.fonte,
+          // Na viagem, vale o menor tempo até o destino: a IA de adequação não entra.
+          criterio: 'TEMPO_TOTAL' as const,
+          avisos: r.falhou ? (['DESLOCAMENTO_ESTIMADO'] as AvisoRecomendacao[]) : [],
+          itens: r.itens,
+          motivoSemPontos: r.motivoSemPontos,
+          viagem: r.plano,
+        }
+        const { id, geradaEm } = await dep.recomendacoes.salvar(pedido, usuarioId, dados)
+        return { id, geradaEm, ...dados }
+      }
+
       const agora = new Date()
       const candidatos = (await dep.pontos.buscarProximos(pedido.origem, pedido.raioBuscaKm)).slice(
         0,

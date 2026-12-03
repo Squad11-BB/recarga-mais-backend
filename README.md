@@ -112,7 +112,7 @@ O administrador de exemplo cuida de 3 postos: Eletroposto Beira-Mar, Garagem Pin
 | `POST /consentimentos/localizacao`     | Público            | Registra o consentimento de quem tem conta (LGPD)      |
 | `GET /modelos-veiculo`                 | Público            | Lista de modelos de carro                              |
 | `GET /pontos?lat&lng&raioKm`           | Público            | Postos próximos com status e fila                      |
-| `POST /recomendacoes`                  | Público            | Recomendação (regras + IA)                             |
+| `POST /recomendacoes`                  | Público            | Recomendação (regras + IA); com `destino`, modo viagem |
 | `POST /recomendacoes/:id/explicacao`   | Público            | "Por que este posto?"                                  |
 | `POST /recomendacoes/:id/avaliacao`    | Público            | "A recomendação ajudou?" (US39), uma por recomendação  |
 | `GET /rotas?origemLat&origemLng&destinoLat&destinoLng` | Público | Rota pelas ruas, com linha e instruções (curvas) |
@@ -137,6 +137,21 @@ Os formatos estão em `src/domain/contratos.ts`, que é uma cópia de
 
 Todo erro sai como `{ codigo, mensagem, rastreio }`. O `rastreio` também vem no cabeçalho
 `X-Request-Id` e nos registros, para achar o problema.
+
+## Modo viagem (pedido com destino)
+
+Com `destino` no pedido de recomendação (`src/domain/viagem.ts`):
+
+- **A bateria chega** ao destino com pelo menos 15%: `viagem.chegaSemParar = true`, sem itens. O app segue direto.
+- **Não chega**: os itens são as paradas possíveis, ordenadas pelo **menor tempo da viagem inteira**
+  (ir até o posto + fila + recarga + resto até o destino). Cada parada diz até quanto carregar
+  (`viagem.cargaAtePct`): só o necessário para chegar com reserva, no máximo 80%.
+- **Uma parada por vez**: depois de carregar, o app pede de novo e recebe a próxima, com a fila do momento.
+- Para não indicar um posto sem saída, o resto da viagem é estimado pela rede de postos
+  (Dijkstra a partir do destino, trechos em linha reta × 1,25). Só vale a parada de onde dá para seguir.
+- Nenhuma parada ao alcance: `motivoSemPontos = 'NENHUM_NO_CAMINHO'`.
+
+`tests/viagem.test.ts` faz viagens inteiras saindo de Recife (Salvador e São Luís, com CCS2 e CHAdeMO), parada por parada.
 
 ## Limites de tempo e alternativas
 

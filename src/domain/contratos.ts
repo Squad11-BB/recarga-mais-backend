@@ -123,6 +123,35 @@ export interface ItemRecomendacao {
   motivoInvalidez: MotivoInvalidez | null
   /** Nulo quando a IA não avaliou (falha ou baixa confiança). */
   adequacao: Adequacao | null
+  /** Só no modo viagem (pedido com destino): o posto como parada a caminho do destino. */
+  viagem?: TrechoViagem | null
+}
+
+/** O posto como parada da viagem: quanto carregar e o que falta depois dele. */
+export interface TrechoViagem {
+  /** Carregar até este nível: o necessário para chegar ao destino com reserva, no máximo 80%. */
+  cargaAtePct: number
+  distanciaAteDestinoKm: number
+  tempoAteDestinoMin: number
+  /** Bateria ao chegar ao destino. Nulo quando a viagem ainda vai precisar de outra parada. */
+  nivelChegadaDestinoPct: number | null
+  /** Paradas que ainda faltarão depois desta (estimativa). */
+  paradasExtras: number
+  /** Viagem inteira: até o posto + espera + recarga + até o destino (+ estimativa das paradas seguintes). */
+  tempoViagemMin: number
+}
+
+/** Resumo da viagem até o destino, saindo agora com a bateria atual. */
+export interface PlanoViagem {
+  destino: string
+  distanciaKm: number
+  duracaoMin: number
+  /** Bateria ao chegar sem parar (0 quando não chega). */
+  nivelChegadaPct: number
+  /** Chega com pelo menos 15% de bateria: segue direto, sem recarga. */
+  chegaSemParar: boolean
+  /** Paradas que a viagem toda deve precisar (estimativa; 0 quando chega sem parar). */
+  paradasEstimadas: number
 }
 
 export type AvisoRecomendacao = 'IA_INDISPONIVEL' | 'DESLOCAMENTO_ESTIMADO'
@@ -141,8 +170,16 @@ export interface Recomendacao {
   avisos: AvisoRecomendacao[]
   /** Itens válidos, já na ordem do critério (o primeiro é a melhor opção). */
   itens: ItemRecomendacao[]
-  /** Preenchido quando nenhum ponto é alcançável. */
-  motivoSemPontos: 'NENHUM_ALCANCAVEL' | 'NENHUM_COMPATIVEL' | 'NENHUM_PROXIMO' | null
+  /**
+   * Preenchido quando nenhum ponto é alcançável. NENHUM_NO_CAMINHO: modo viagem, a bateria não chega
+   * ao destino e nenhum posto compatível no caminho está ao alcance.
+   */
+  motivoSemPontos: 'NENHUM_ALCANCAVEL' | 'NENHUM_COMPATIVEL' | 'NENHUM_PROXIMO' | 'NENHUM_NO_CAMINHO' | null
+  /**
+   * Só no modo viagem (pedido com destino). Se `chegaSemParar`, não há itens: o motorista segue direto.
+   * Se não, os itens são as paradas no caminho, ordenadas pelo menor tempo da viagem inteira.
+   */
+  viagem?: PlanoViagem | null
 }
 
 /** US39: resposta do motorista a "A recomendação ajudou?". */
