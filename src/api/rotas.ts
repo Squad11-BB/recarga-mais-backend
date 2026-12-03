@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import type { Contexto } from '../contexto.js'
+import { emSegundoPlano } from '../infrastructure/segundoPlano.js'
 import * as esquemas from './esquemas.js'
 import { exigir, sinalDoPedido, validar } from './middlewares.js'
 
@@ -57,6 +58,7 @@ export function criarRotas(ctx: Contexto, opcoes: { limitar: boolean }): Router 
 
   r.get('/pontos', async (req, res) => {
     const { lat, lng, raioKm } = validar(esquemas.buscaPontos, req.query)
+    await ctx.simulacao.aoConsultar()
     res.json(await ctx.pontos.buscarProximos({ lat, lng }, raioKm))
   })
 
@@ -70,6 +72,7 @@ export function criarRotas(ctx: Contexto, opcoes: { limitar: boolean }): Router 
   // Recomendação --------------------------------------------------------------
   r.post('/recomendacoes', lim(30), async (req, res) => {
     const pedido = validar(esquemas.solicitacaoRecomendacao, req.body)
+    await ctx.simulacao.aoConsultar()
     res.json(await ctx.motor.recomendar(pedido, req.usuario?.id ?? null, sinalDoPedido(res)))
   })
 
@@ -94,7 +97,9 @@ export function criarRotas(ctx: Contexto, opcoes: { limitar: boolean }): Router 
   // Responde na hora (202); o cálculo segue em segundo plano e fica guardado por 15 minutos.
   r.post('/rotas/preparar', lim(30), async (req, res) => {
     const { origem } = validar(esquemas.prepararRotas, req.body)
-    ctx.motor.prepararRotas(origem).catch((erro) => ctx.log.warn({ err: erro }, 'Falha ao preparar rotas'))
+    emSegundoPlano(
+      ctx.motor.prepararRotas(origem).catch((erro) => ctx.log.warn({ err: erro }, 'Falha ao preparar rotas')),
+    )
     res.status(202).end()
   })
 

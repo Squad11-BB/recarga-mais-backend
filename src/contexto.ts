@@ -23,6 +23,7 @@ import { comCache } from './infrastructure/rotas/cacheRotas.js'
 import { criarOpenRouteService } from './infrastructure/rotas/openRouteService.js'
 import { criarRotasEstimadas } from './infrastructure/rotas/rotasEstimadas.js'
 import { criarServicoTokens } from './infrastructure/seguranca/tokens.js'
+import { type SimulacaoFilas, simulacaoDesligada } from './infrastructure/simulacao/simuladorFilas.js'
 import { LIMITE_EXPLICACAO_MS } from './application/ServicoExplicacao.js'
 
 /** Peças que podem ser trocadas nos testes (por exemplo, um serviço de rotas lento). */
@@ -31,6 +32,8 @@ export interface Substituicoes {
   adequacao?: AvaliadorAdequacao
   explicador?: Explicador
   interpretador?: InterpretadorVoz
+  /** Na Vercel, a simulação de filas acontece na consulta (veja simuladorFilas.ts). */
+  simulacao?: SimulacaoFilas
 }
 
 /** Monta repositórios e serviços: um lugar só para ligar as camadas. */
@@ -63,6 +66,7 @@ export function criarContexto(config: Config, banco: Banco, log: Logger, subs: S
     rotas,
     explicador,
     interpretador,
+    simulacao: subs.simulacao ?? simulacaoDesligada,
     modelos: repositorioModelos(banco),
     destinos,
     assistente: criarServicoAssistente({ interpretador, destinos, log }),

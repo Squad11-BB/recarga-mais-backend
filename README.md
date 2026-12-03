@@ -44,6 +44,37 @@ Para o frontend usar esta API, crie `recarga-mais-frontend/.env` com
 | `npm run lint`      | Linter (oxlint)                                            |
 | `npm run build`     | Gera `dist/` para produção (`npm start`)                   |
 
+## Deploy na Vercel
+
+A API roda como uma função da Vercel (plano Hobby), com o banco no **Neon** (PostgreSQL grátis).
+O `npm run dev` e o Docker continuam iguais; só a entrada muda:
+
+| Arquivo          | Papel                                                                          |
+| ---------------- | ------------------------------------------------------------------------------ |
+| `vercel.json`    | Compila com `npm run build`, manda todas as rotas para a função, região São Paulo (`gru1`) |
+| `api/index.js`   | A função: reexporta `dist/vercel.js`                                            |
+| `src/vercel.ts`  | Prepara o banco no 1º pedido da instância e entrega os pedidos ao app Express   |
+| `public/`        | Única pasta servida como arquivo estático (só um `robots.txt`)                  |
+
+O que muda em relação ao servidor sempre ligado:
+
+- **Simulação de filas:** sem relógio. Ao consultar postos ou recomendar, o passo é dado se o último
+  tem mais de 2 minutos (hora guardada no banco, com trava contra passos em dobro).
+- **Segundo plano:** o pedido de rotas que continua depois da resposta usa o `waitUntil` da Vercel
+  (`infrastructure/segundoPlano.ts`).
+- **Conexões:** no máximo 3 por instância. Use a connection string **com `-pooler`** do Neon.
+- **Migrações:** rodam com uma trava do PostgreSQL, então instâncias que ligam juntas esperam a vez.
+- **Cache de rotas e limite de pedidos:** continuam em memória, por instância.
+
+Passos:
+
+1. No Neon, crie o projeto na região **São Paulo** e copie a connection string com `-pooler`.
+2. Na Vercel, importe este repositório (preset *Other*; o `vercel.json` já define o resto).
+3. Variáveis: `NODE_ENV=production`, `DATABASE_URL`, `JWT_SECRET` (32+ caracteres),
+   `CORS_ORIGENS` (endereço do frontend), `SEMEAR_DEMO=true`, `SIMULAR_FILAS=true`, `ORS_API_KEY`.
+4. Teste em `https://<projeto>.vercel.app/api/v1/saude`.
+5. No frontend, defina `VITE_API_URL=https://<projeto>.vercel.app` e faça um Redeploy.
+
 ## Contas de demonstração
 
 Criadas com `SEMEAR_DEMO=true`. Senha de todas: `recarga123`.
@@ -60,11 +91,11 @@ O administrador de exemplo cuida de 3 postos: Eletroposto Beira-Mar, Garagem Pin
 
 | Variável            | Padrão                  | Para que serve                                                     |
 | ------------------- | ----------------------- | ------------------------------------------------------------------ |
-| `DATABASE_URL`      | vazio (PGlite)          | PostgreSQL                                                         |
+| `DATABASE_URL`      | vazio (PGlite)          | PostgreSQL. Obrigatório em produção                                |
 | `JWT_SECRET`        | gerado a cada início    | Assina os logins. Obrigatório em produção (32+ caracteres)         |
 | `CORS_ORIGENS`      | `http://localhost:5173` | Quem pode chamar a API                                             |
 | `SEMEAR_DEMO`       | `false`                 | Cria contas, postos e histórico simulados                          |
-| `SIMULAR_FILAS`     | `false`                 | Muda as filas dos postos simulados a cada 2 minutos                |
+| `SIMULAR_FILAS`     | `false`                 | Muda as filas dos postos simulados a cada 2 minutos (na Vercel, na consulta) |
 | `ORS_API_KEY`       | vazio (linha reta)      | Rotas reais pelo OpenRouteService (chave grátis)                   |
 | `ANTHROPIC_API_KEY` | vazio (texto padrão)    | Explicação por IA                                                  |
 | `ANTHROPIC_MODELO`  | `claude-opus-5-5`       | Modelo da explicação                                               |

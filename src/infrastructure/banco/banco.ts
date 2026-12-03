@@ -12,14 +12,24 @@ export interface Banco extends Executor {
   transacao<T>(fn: (tx: Executor) => Promise<T>): Promise<T>
   verificar(): Promise<boolean>
   fechar(): Promise<void>
+  /**
+   * Executa `fn` com uma trava do PostgreSQL: duas instâncias da API (Vercel) não fazem
+   * a mesma coisa ao mesmo tempo, por exemplo criar as tabelas.
+   */
+  comTrava<T>(chave: number, fn: () => Promise<T>): Promise<T>
+}
+
+export interface OpcoesBanco {
+  /** Conexões abertas por instância. Na Vercel, poucas: cada instância abre as suas. */
+  maxConexoes?: number
 }
 
 // O pg devolve bigint (count) como texto; aqui viram número.
 pg.types.setTypeParser(pg.types.builtins.INT8, (v) => Number(v))
 pg.types.setTypeParser(pg.types.builtins.NUMERIC, (v) => Number(v))
 
-function criarPostgres(url: string): Banco {
-  const pool = new pg.Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 3000 })
+function criarPostgres(url: string, opcoes: OpcoesBanco): Banco {
+  const pool = new pg.Pool({ connectionString: url, max: opcoes.maxConexoes ?? 10, connectionTimeoutMillis: 3000 })
   const consultar = async <T>(sql: string, parametros: unknown[] = []) =>
     (await pool.query(sql, parametros)).rows as T[]
   return {
@@ -46,6 +56,20 @@ function criarPostgres(url: string): Banco {
       await pool.query('SELECT 1')
       return true
     },
+    async comTrava(chave, fn) {
+      // A trava é da conexão: ela fica reservada até o fim, e o trabalho usa as outras.
+      const cliente = await pool.connect()
+      try {
+        await cliente.query('SELECT pg_advisory_lock($1)', [chave])
+        try {
+          return await fn()
+        } finally {
+          await cliente.query('SELECT pg_advisory_unlock($1)', [chave])
+        }
+      } finally {
+        cliente.release()
+      }
+    },
     fechar: () => pool.end(),
   }
 }
@@ -54,6 +78,7 @@ async function criarPglite(pasta: string | null): Promise<Banco> {
   if (pasta) await mkdir(pasta, { recursive: true })
   const db = pasta ? new PGlite(pasta) : new PGlite()
   await db.waitReady
+  const filas = new Map<number, Promise<void>>()
   const consultar = async <T>(sql: string, parametros: unknown[] = []) =>
     (await db.query<T>(sql, parametros)).rows
   return {
@@ -67,6 +92,20 @@ async function criarPglite(pasta: string | null): Promise<Banco> {
       await db.query('SELECT 1')
       return true
     },
+    // O PGlite roda num processo só: basta uma fila por chave dentro dele.
+    comTrava(chave, fn) {
+      const anterior = filas.get(chave) ?? Promise.resolve()
+      const atual = anterior.then(fn, fn)
+      const fim = atual.then(
+        () => {},
+        () => {},
+      )
+      filas.set(chave, fim)
+      void fim.then(() => {
+        if (filas.get(chave) === fim) filas.delete(chave)
+      })
+      return atual
+    },
     fechar: () => db.close(),
   }
 }
@@ -75,8 +114,12 @@ async function criarPglite(pasta: string | null): Promise<Banco> {
  * Com DATABASE_URL, usa o PostgreSQL. Sem ela, usa o PGlite (PostgreSQL embutido):
  * em `pasta` para desenvolvimento, ou só em memória (pasta = null) nos testes.
  */
-export async function conectar(databaseUrl: string | undefined, pasta: string | null): Promise<Banco> {
-  return databaseUrl ? criarPostgres(databaseUrl) : criarPglite(pasta)
+export async function conectar(
+  databaseUrl: string | undefined,
+  pasta: string | null,
+  opcoes: OpcoesBanco = {},
+): Promise<Banco> {
+  return databaseUrl ? criarPostgres(databaseUrl, opcoes) : criarPglite(pasta)
 }
 
 /** Executa vários comandos SQL separados por ";" (as migrações). */

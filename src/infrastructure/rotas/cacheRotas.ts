@@ -2,6 +2,7 @@ import type { Logger } from 'pino'
 import type { ServicoRotas } from '../../application/portas.js'
 import type { Coordenada, RotaDetalhada } from '../../domain/contratos.js'
 import type { Rota } from '../../domain/regras.js'
+import { emSegundoPlano } from '../segundoPlano.js'
 
 /** Quanto tempo um resultado vale. As ruas não mudam; o que muda é a posição do motorista. */
 const VALIDADE_MS = 15 * 60_000
@@ -70,6 +71,8 @@ export function comCache(servico: ServicoRotas, log: Logger): ServicoRotas {
     emAndamento.set(chave, nova)
     // Ninguém mais pode estar esperando: o erro não pode derrubar o processo.
     nova.catch((erro) => log.debug({ err: erro }, 'Pedido de rotas em segundo plano falhou'))
+    // Na Vercel, segura a função até o pedido terminar, mesmo que a resposta já tenha saído.
+    emSegundoPlano(nova)
     return nova
   }
 

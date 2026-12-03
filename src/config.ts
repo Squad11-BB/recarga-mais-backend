@@ -33,6 +33,10 @@ export function lerConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!config.JWT_SECRET && config.NODE_ENV === 'production') {
     throw new Error('Defina JWT_SECRET em produção.')
   }
+  // Sem DATABASE_URL, o PGlite grava no disco da máquina: em contêiner ou na Vercel, os dados somem.
+  if (!config.DATABASE_URL && config.NODE_ENV === 'production') {
+    throw new Error('Defina DATABASE_URL em produção (PostgreSQL, por exemplo o Neon).')
+  }
   // Em desenvolvimento, sem segredo definido, gera um a cada início (os logins caem ao reiniciar).
   return {
     ...config,

@@ -3,8 +3,7 @@ import { criarApp } from './app.js'
 import { carregarArquivoEnv, lerConfig } from './config.js'
 import { criarContexto } from './contexto.js'
 import { conectar } from './infrastructure/banco/banco.js'
-import { migrar } from './infrastructure/banco/migracoes.js'
-import { CONTAS_DEMO, semear } from './infrastructure/banco/semente.js'
+import { prepararBanco } from './iniciar.js'
 import { iniciarSimuladorFilas } from './infrastructure/simulacao/simuladorFilas.js'
 
 carregarArquivoEnv()
@@ -12,15 +11,7 @@ const config = lerConfig()
 const log = pino({ level: config.LOG_NIVEL })
 
 const banco = await conectar(config.DATABASE_URL, config.PASTA_PGLITE)
-const novas = await migrar(banco)
-if (novas.length > 0) log.info({ migracoes: novas }, 'Migrações aplicadas')
-const { demoCriada } = await semear(banco, config.SEMEAR_DEMO)
-if (demoCriada) {
-  log.info(
-    { contas: [CONTAS_DEMO.motorista.email, CONTAS_DEMO.administrador.email, CONTAS_DEMO.operador.email] },
-    'Dados de demonstração criados (senha das contas no README)',
-  )
-}
+await prepararBanco(banco, config, log)
 
 const ctx = criarContexto(config, banco, log)
 const pararSimulacao = config.SIMULAR_FILAS ? iniciarSimuladorFilas(banco, log) : () => {}
