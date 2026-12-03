@@ -13,11 +13,13 @@ import {
   RESERVA_DESTINO_PCT,
   areaDaViagem,
   avaliarParada,
+  avaliarParadaOpcional,
   estimarTrecho,
   montarRede,
   nivelAoChegar,
   paradasEstimadas,
   postosNoCaminho,
+  postosPertoDoCaminho,
   ranquearParadas,
 } from '../domain/viagem.js'
 import type { RepositorioPontos, RepositorioRecomendacoes } from '../infrastructure/banco/repositorios.js'
@@ -59,6 +61,8 @@ interface Dependencias {
  *
  * Com destino (modo viagem): se a bateria chega ao destino com reserva, o motorista segue direto.
  * Se não chega, as opções são as paradas no caminho, pelo menor tempo da viagem inteira.
+ * Se chega, mas o motorista quer carregar mesmo assim, as opções são os postos perto do caminho
+ * (até 15 min de desvio), também pelo menor tempo até o destino.
  */
 export function criarMotorRecomendacao(dep: Dependencias) {
   async function obterRotas(origem: Coordenada, destinos: Coordenada[], sinal?: AbortSignal) {
@@ -107,11 +111,15 @@ export function criarMotorRecomendacao(dep: Dependencias) {
     const area = areaDaViagem(origem, fim)
     const pontos = await dep.pontos.buscarProximos(area.centro, area.raioKm)
     const rede = montarRede(pontos, fim, veiculo)
-    const caminho = postosNoCaminho(pontos, origem, fim, veiculo, rede, agora)
+    const opcional = Boolean(pedido.carregarMesmoAssim)
+    const caminho = opcional
+      ? postosPertoDoCaminho(pontos, origem, fim, veiculo)
+      : postosNoCaminho(pontos, origem, fim, veiculo, rede, agora)
 
     // Se pela estimativa a bateria claramente chega, não vale pedir as rotas de volta dos postos.
     const estimativa = estimarTrecho(origem, fim)
-    const talvezPare = nivelAoChegar(veiculo.nivelBateriaPct, estimativa.distanciaKm, veiculo) < RESERVA_DESTINO_PCT + 15
+    const talvezPare =
+      opcional || nivelAoChegar(veiculo.nivelBateriaPct, estimativa.distanciaKm, veiculo) < RESERVA_DESTINO_PCT + 15
 
     // Duas consultas em paralelo: da origem até o destino e os postos; do destino até os postos
     // (a volta serve como distância do posto ao destino).
@@ -131,6 +139,13 @@ export function criarMotorRecomendacao(dep: Dependencias) {
     }
     const falhou = ida.falhou || Boolean(volta?.falhou)
     const fonte = falhou ? dep.rotasReserva.fonte : ida.fonte
+    if (plano.chegaSemParar && opcional) {
+      const avaliacoes = caminho.map((ponto, i) =>
+        avaliarParadaOpcional(ponto, veiculo, atePostos[i], volta?.rotas[i] ?? estimarTrecho(ponto.localizacao, fim), rotaViagem, pedido.nivelAlvoPct, agora),
+      )
+      const itens = ranquearParadas(avaliacoes.filter((a) => a.motivo === null).map((a) => a.item))
+      return { plano, itens, fonte, falhou, motivoSemPontos: itens.length === 0 ? ('NENHUM_PERTO_DO_CAMINHO' as const) : null }
+    }
     if (plano.chegaSemParar) {
       return { plano, itens: [], fonte, falhou, motivoSemPontos: null }
     }

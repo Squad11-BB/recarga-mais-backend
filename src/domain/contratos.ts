@@ -71,6 +71,11 @@ export interface SolicitacaoRecomendacao {
   nivelAlvoPct: number
   raioBuscaKm: number
   destino?: { nome: string; localizacao: Coordenada }
+  /**
+   * Com destino e bateria suficiente, o motorista quer carregar mesmo assim: as opções são os postos
+   * perto do caminho, carregando até nivelAlvoPct, pelo menor tempo até o destino.
+   */
+  carregarMesmoAssim?: boolean
 }
 
 /** A espera vem sempre da fila informada pela estação (RN02). */
@@ -173,8 +178,9 @@ export interface Recomendacao {
   /**
    * Preenchido quando nenhum ponto é alcançável. NENHUM_NO_CAMINHO: modo viagem, a bateria não chega
    * ao destino e nenhum posto compatível no caminho está ao alcance.
+   * NENHUM_PERTO_DO_CAMINHO: carregar mesmo assim, e nenhum posto compatível fica a até 15 min de desvio.
    */
-  motivoSemPontos: 'NENHUM_ALCANCAVEL' | 'NENHUM_COMPATIVEL' | 'NENHUM_PROXIMO' | 'NENHUM_NO_CAMINHO' | null
+  motivoSemPontos: 'NENHUM_ALCANCAVEL' | 'NENHUM_COMPATIVEL' | 'NENHUM_PROXIMO' | 'NENHUM_NO_CAMINHO' | 'NENHUM_PERTO_DO_CAMINHO' | null
   /**
    * Só no modo viagem (pedido com destino). Se `chegaSemParar`, não há itens: o motorista segue direto.
    * Se não, os itens são as paradas no caminho, ordenadas pelo menor tempo da viagem inteira.

@@ -41,6 +41,7 @@ export const solicitacaoRecomendacao = z.object({
   nivelAlvoPct: z.number().int().min(1).max(100),
   raioBuscaKm: z.number().min(1).max(100),
   destino: z.object({ nome: z.string().max(200), localizacao: coordenada }).optional(),
+  carregarMesmoAssim: z.boolean().optional(),
 })
 
 export const prepararRotas = z.object({ origem: coordenada })

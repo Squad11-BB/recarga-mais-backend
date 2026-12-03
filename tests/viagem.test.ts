@@ -3,11 +3,14 @@ import type { Coordenada, PontoRecarga, Recomendacao, TipoConector, VeiculoInfor
 import { distanciaKm } from '../src/domain/geo.js'
 import {
   CARGA_MAXIMA_VIAGEM_PCT,
+  DESVIO_MAXIMO_MIN,
   RESERVA_DESTINO_PCT,
   type RedeViagem,
   avaliarParada,
+  avaliarParadaOpcional,
   montarRede,
   postosNoCaminho,
+  postosPertoDoCaminho,
 } from '../src/domain/viagem.js'
 import { criarApiDeTeste } from './ajuda.js'
 
@@ -17,6 +20,8 @@ const PINA: Coordenada = { lat: -8.0985, lng: -34.8905 }
 const BOA_VIAGEM: Coordenada = { lat: -8.1192, lng: -34.9013 }
 const SALVADOR: Coordenada = { lat: -12.9714, lng: -38.5014 }
 const SAO_LUIS: Coordenada = { lat: -2.5297, lng: -44.3028 }
+const CANDEIAS: Coordenada = { lat: -8.2045, lng: -34.92 }
+const DONA_LINDU: Coordenada = { lat: -8.1414, lng: -34.9038 }
 
 const DOLPHIN: VeiculoInformado = {
   modeloId: 'byd-dolphin',
@@ -86,6 +91,23 @@ describe('modo viagem: segue direto ou para no caminho', () => {
     const rec = await recomendar(pedido(PINA, SALVADOR, { ...DOLPHIN, nivelBateriaPct: 2 }))
     expect(rec.itens).toEqual([])
     expect(rec.motivoSemPontos).toBe('NENHUM_NO_CAMINHO')
+  })
+
+  it('carregar mesmo assim: só postos no caminho, pelo menor tempo até o destino', async () => {
+    const corpo = { ...pedido(CANDEIAS, DONA_LINDU, DOLPHIN, 'Parque Dona Lindu'), carregarMesmoAssim: true }
+    const rec = await recomendar(corpo)
+    expect(rec.viagem!.chegaSemParar).toBe(true)
+    expect(rec.itens.length).toBeGreaterThan(0)
+    expect(rec.motivoSemPontos).toBeNull()
+    const direta = rec.viagem!.duracaoMin
+    for (const [i, item] of rec.itens.entries()) {
+      // O Cabo de Santo Agostinho fica para o outro lado: não pode aparecer.
+      expect(item.ponto.nome).not.toMatch(/Cabo/)
+      expect(item.viagem!.cargaAtePct).toBe(80)
+      expect(item.viagem!.nivelChegadaDestinoPct).toBeGreaterThanOrEqual(RESERVA_DESTINO_PCT)
+      expect(item.tempoDeslocamentoMin + item.viagem!.tempoAteDestinoMin - direta).toBeLessThanOrEqual(DESVIO_MAXIMO_MIN + 1)
+      if (i > 0) expect(item.viagem!.tempoViagemMin).toBeGreaterThanOrEqual(rec.itens[i - 1].viagem!.tempoViagemMin - 2)
+    }
   })
 
   // Faz o que o app faz: vai até a parada indicada, carrega até o nível indicado e pede de novo.
@@ -174,6 +196,23 @@ describe('regras da parada', () => {
     expect(rede.restoPelaRede(origem, 70)?.paradas).toBe(3)
     // Sem o posto do meio, os trechos ficam longos demais para o Dolphin.
     expect(montarRede([corredor[0], corredor[2]], destino, DOLPHIN).restoPelaRede(origem, 70)).toBeNull()
+  })
+
+  it('carregar mesmo assim: desvio grande não serve; no caminho, carrega até o alvo', () => {
+    const direta = { distanciaKm: 10, duracaoMin: 20 }
+    const noCaminho = avaliarParadaOpcional(posto('p', 0, 0), DOLPHIN, { distanciaKm: 5, duracaoMin: 10 }, { distanciaKm: 6, duracaoMin: 12 }, direta, 80, new Date())
+    expect(noCaminho.motivo).toBeNull()
+    expect(noCaminho.item.viagem).toMatchObject({ cargaAtePct: 80, paradasExtras: 0 })
+    expect(noCaminho.item.viagem!.tempoViagemMin).toBe(noCaminho.item.tempoTotalMin + 12)
+    // 25 + 25 min contra 20 direto: 30 min de desvio.
+    const foraDeMao = avaliarParadaOpcional(posto('p', 0, 0), DOLPHIN, { distanciaKm: 15, duracaoMin: 25 }, { distanciaKm: 20, duracaoMin: 25 }, direta, 80, new Date())
+    expect(foraDeMao.motivo).toBe('FORA_DE_ALCANCE')
+  })
+
+  it('carregar mesmo assim: candidatos perto da linha até o destino', () => {
+    const pontos = [posto('meio', 0, 0.05), posto('atras', 0, -0.3), posto('longe-do-lado', 0.3, 0.05)]
+    const ids = postosPertoDoCaminho(pontos, { lat: 0, lng: 0 }, { lat: 0, lng: 0.1 }, DOLPHIN).map((p) => p.id)
+    expect(ids).toEqual(['meio'])
   })
 
   it('candidatas: compatíveis, alcançáveis e que levam ao destino', () => {

@@ -150,6 +150,9 @@ Com `destino` no pedido de recomendação (`src/domain/viagem.ts`):
 - Para não indicar um posto sem saída, o resto da viagem é estimado pela rede de postos
   (Dijkstra a partir do destino, trechos em linha reta × 1,25). Só vale a parada de onde dá para seguir.
 - Nenhuma parada ao alcance: `motivoSemPontos = 'NENHUM_NO_CAMINHO'`.
+- **Carregar mesmo assim** (`carregarMesmoAssim: true`, a bateria chega): os itens são os postos perto do
+  caminho, com até 15 min de desvio ao volante, carregando até `nivelAlvoPct` e ordenados pelo tempo até o
+  destino (ir até o posto + fila + recarga + do posto ao destino). Nenhum: `'NENHUM_PERTO_DO_CAMINHO'`.
 
 `tests/viagem.test.ts` faz viagens inteiras saindo de Recife (Salvador e São Luís, com CCS2 e CHAdeMO), parada por parada.
 

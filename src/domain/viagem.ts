@@ -217,6 +217,62 @@ export function avaliarParada(
   return { motivo, item: { ...avaliacao.item, valido: motivo === null, motivoInvalidez: motivo, viagem } }
 }
 
+/** "Carregar mesmo assim": desvio máximo, em minutos ao volante, em relação a ir direto ao destino. */
+export const DESVIO_MAXIMO_MIN = 15
+/** Pré-filtro do desvio em linha reta, antes das rotas: folga larga para não perder posto bom. */
+export const DESVIO_MAXIMO_KM = 12
+
+/**
+ * "Carregar mesmo assim" (a bateria chega, mas o motorista quer carregar): postos compatíveis,
+ * alcançáveis e perto do caminho até o destino, do menor desvio para o maior.
+ */
+export function postosPertoDoCaminho(
+  pontos: PontoRecarga[],
+  origem: Coordenada,
+  destino: Coordenada,
+  veiculo: VeiculoInformado,
+): PontoRecarga[] {
+  const direta = distanciaKm(origem, destino)
+  const alcanceKm = alcanceLinhaRetaKm(veiculo)
+  return pontos
+    .filter((p) => serveDeParada(p, veiculo) && distanciaKm(origem, p.localizacao) <= alcanceKm)
+    .map((p) => ({ p, desvio: distanciaKm(origem, p.localizacao) + distanciaKm(p.localizacao, destino) - direta }))
+    .filter((c) => c.desvio <= DESVIO_MAXIMO_KM)
+    .sort((a, b) => a.desvio - b.desvio)
+    .slice(0, MAX_POSTOS_NO_CAMINHO)
+    .map(({ p }) => p)
+}
+
+/**
+ * Avalia um posto como parada opcional: carrega até o nível pedido e segue para o destino.
+ * O tempo que vale é o da viagem inteira (até o posto + fila + recarga + do posto ao destino);
+ * posto com mais de DESVIO_MAXIMO_MIN de desvio ao volante não serve.
+ */
+export function avaliarParadaOpcional(
+  ponto: PontoRecarga,
+  veiculo: VeiculoInformado,
+  atePosto: Rota,
+  ateDestino: Rota,
+  direta: Rota,
+  nivelAlvoPct: number,
+  agora: Date,
+): Avaliacao {
+  const avaliacao = avaliarPonto(ponto, veiculo, atePosto, esperaInformada(ponto), nivelAlvoPct, agora)
+  const desvioMin = atePosto.duracaoMin + ateDestino.duracaoMin - direta.duracaoMin
+  const chegada = nivelAoChegar(nivelAlvoPct, ateDestino.distanciaKm, veiculo)
+  const viagem: TrechoViagem = {
+    cargaAtePct: nivelAlvoPct,
+    distanciaAteDestinoKm: Math.round(ateDestino.distanciaKm * 10) / 10,
+    tempoAteDestinoMin: Math.round(ateDestino.duracaoMin),
+    nivelChegadaDestinoPct: Math.max(0, Math.round(chegada)),
+    paradasExtras: 0,
+    tempoViagemMin: avaliacao.item.tempoTotalMin + Math.round(ateDestino.duracaoMin),
+  }
+  const motivo =
+    avaliacao.motivo ?? (desvioMin > DESVIO_MAXIMO_MIN || chegada < RESERVA_DESTINO_PCT ? 'FORA_DE_ALCANCE' : null)
+  return { motivo, item: { ...avaliacao.item, valido: motivo === null, motivoInvalidez: motivo, viagem } }
+}
+
 /**
  * Ordena as paradas pelo menor tempo da viagem inteira (até o destino).
  * Em empate (diferença de até LIMIAR_EMPATE_MIN), vence o dado mais recente (RN07).
