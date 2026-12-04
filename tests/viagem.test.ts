@@ -11,6 +11,7 @@ import {
   montarRede,
   postosNoCaminho,
   postosPertoDoCaminho,
+  semDesvioGrande,
 } from '../src/domain/viagem.js'
 import { criarApiDeTeste } from './ajuda.js'
 
@@ -213,6 +214,16 @@ describe('regras da parada', () => {
     const pontos = [posto('meio', 0, 0.05), posto('atras', 0, -0.3), posto('longe-do-lado', 0.3, 0.05)]
     const ids = postosPertoDoCaminho(pontos, { lat: 0, lng: 0 }, { lat: 0, lng: 0.1 }, DOLPHIN).map((p) => p.id)
     expect(ids).toEqual(['meio'])
+  })
+
+  it('parada fora de mão sai da lista, mesmo sem fila (Candeias → João Pessoa, números da produção)', () => {
+    const parada = (id: string, ateKm: number, restoKm: number, total: number) =>
+      ({ ponto: { id }, distanciaKm: ateKm, viagem: { distanciaAteDestinoKm: restoKm, tempoViagemMin: total } }) as unknown as Parameters<typeof semDesvioGrande>[0][number]
+    const direta = { distanciaKm: 140.2, duracaoMin: 142 }
+    const itens = [parada('afogados', 14.4, 127.3, 190), parada('cabo', 20.3, 153.3, 194), parada('porto-de-galinhas', 52.3, 180.3, 250)]
+    expect(semDesvioGrande(itens, direta).map((i) => i.ponto.id)).toEqual(['afogados'])
+    // Nenhuma no caminho: melhor um desvio do que ficar sem parada.
+    expect(semDesvioGrande(itens.slice(1), direta)).toHaveLength(2)
   })
 
   it('candidatas: compatíveis, alcançáveis e que levam ao destino', () => {

@@ -273,6 +273,27 @@ export function avaliarParadaOpcional(
   return { motivo, item: { ...avaliacao.item, valido: motivo === null, motivoInvalidez: motivo, viagem } }
 }
 
+/** Desvio máximo de uma parada da viagem: km a mais que ir direto ao destino. */
+export const DESVIO_MAXIMO_PARADA_KM = 15
+
+/** Quilômetros a mais por parar no posto, em relação a ir direto ao destino. */
+export function desvioKm(item: ItemRecomendacao, direta: Rota): number {
+  return item.distanciaKm + (item.viagem?.distanciaAteDestinoKm ?? 0) - direta.distanciaKm
+}
+
+/**
+ * Tira as paradas fora de mão: mais de DESVIO_MAXIMO_PARADA_KM além de ir direto. Sem esse limite,
+ * um posto sem fila 20 km para trás empata com um no caminho que tem fila, e a fila muda até o
+ * motorista chegar; a estrada, não. (Em km, e não em minutos: a estimativa sem serviço de rotas
+ * cobra velocidade de cidade no começo de cada trecho, e dividir a viagem em dois pareceria desvio.)
+ * Se nenhuma parada fica no caminho (bateria quase no fim), vale a lista inteira: melhor um desvio
+ * do que ficar sem parada.
+ */
+export function semDesvioGrande(itens: ItemRecomendacao[], direta: Rota): ItemRecomendacao[] {
+  const noCaminho = itens.filter((i) => desvioKm(i, direta) <= DESVIO_MAXIMO_PARADA_KM)
+  return noCaminho.length > 0 ? noCaminho : itens
+}
+
 /**
  * Ordena as paradas pelo menor tempo da viagem inteira (até o destino).
  * Em empate (diferença de até LIMIAR_EMPATE_MIN), vence o dado mais recente (RN07).

@@ -149,6 +149,9 @@ Com `destino` no pedido de recomendação (`src/domain/viagem.ts`):
 - **Uma parada por vez**: depois de carregar, o app pede de novo e recebe a próxima, com a fila do momento.
 - Para não indicar um posto sem saída, o resto da viagem é estimado pela rede de postos
   (Dijkstra a partir do destino, trechos em linha reta × 1,25). Só vale a parada de onde dá para seguir.
+- **Sem parada fora de mão**: sai da lista o posto que acrescenta mais de 15 km ao caminho direto
+  (até o posto + do posto ao destino − direto), mesmo sem fila. Se nenhum posto cumpre isso
+  (bateria quase no fim), vale a lista inteira.
 - Nenhuma parada ao alcance: `motivoSemPontos = 'NENHUM_NO_CAMINHO'`.
 - **Carregar mesmo assim** (`carregarMesmoAssim: true`, a bateria chega): os itens são os postos perto do
   caminho, com até 15 min de desvio ao volante, carregando até `nivelAlvoPct` e ordenados pelo tempo até o

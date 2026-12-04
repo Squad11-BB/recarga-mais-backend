@@ -21,6 +21,7 @@ import {
   postosNoCaminho,
   postosPertoDoCaminho,
   ranquearParadas,
+  semDesvioGrande,
 } from '../domain/viagem.js'
 import type { RepositorioPontos, RepositorioRecomendacoes } from '../infrastructure/banco/repositorios.js'
 import type { AvaliadorAdequacao, ServicoRotas } from './portas.js'
@@ -153,7 +154,8 @@ export function criarMotorRecomendacao(dep: Dependencias) {
     const avaliacoes = caminho.map((ponto, i) =>
       avaliarParada(ponto, veiculo, atePostos[i], volta?.rotas[i] ?? estimarTrecho(ponto.localizacao, fim), rede, agora),
     )
-    const itens = ranquearParadas(avaliacoes.filter((a) => a.motivo === null).map((a) => a.item))
+    const validas = avaliacoes.filter((a) => a.motivo === null).map((a) => a.item)
+    const itens = ranquearParadas(semDesvioGrande(validas, rotaViagem))
     // Com a melhor parada em mãos, a conta das paradas vem da rede (a de cima ignora onde há postos).
     if (itens[0]?.viagem) plano.paradasEstimadas = 1 + itens[0].viagem.paradasExtras
     return { plano, itens, fonte, falhou, motivoSemPontos: itens.length === 0 ? ('NENHUM_NO_CAMINHO' as const) : null }
