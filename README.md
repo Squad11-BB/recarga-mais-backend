@@ -16,7 +16,11 @@ Recomenda o posto de recarga para o carro elétrico:
    vêm sempre do Recarga+, nunca da IA.
 
 Os **postos e as filas são simulados**: 18 postos fictícios em Recife e região, com 30 dias de
-histórico de uso para as métricas.
+histórico de uso para as métricas, e mais 177 na rede do Nordeste para o modo viagem (195 no
+total). Os destinos são 23 lugares de Recife e 29 cidades do Nordeste, com coordenadas conferidas
+no OpenStreetMap.
+
+Os prompts das IAs e o histórico das versões estão em [`prompts/`](prompts/README.md).
 
 ## Como rodar
 
